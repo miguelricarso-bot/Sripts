@@ -1,0 +1,655 @@
+-- ===================================================
+-- SISTEMA DE TELETRANSPORTE RÁPIDO PARA ARMAS - COMPLETO
+-- Menu categorizado com TODAS as armas incluindo as novas
+-- ===================================================
+
+local screenW, screenH = guiGetScreenSize()
+local weaponWindow = nil
+local isWeaponMenuOpen = false
+
+-- Configurações do menu
+local MENU_WIDTH, MENU_HEIGHT = 600, 550
+local MENU_X = (screenW - MENU_WIDTH) / 2
+local MENU_Y = (screenH - MENU_HEIGHT) / 2
+
+-- Armazenar posição original
+local originalPos = {x = 0, y = 0, z = 0, interior = 0, dimension = 0}
+local isTeleporting = false
+
+-- Categorias de armas COMPLETAS com todas as armas
+local weaponCategories = {
+    ["Rifles"] = {
+        ["M4"] = {223.952637, 1885.032959, -0.292187},
+        ["AK47"] = {1676.208618, 1656.420288, 10.820312},
+        ["Sniper"] = {253.863510, 1868.034424, -22.994509},
+        ["Rifle"] = {384.400696, 3012.470215, 19.060001}
+    },
+    ["Shotguns"] = {
+        ["Shotgun"] = {230.323639, 1885.050171, -0.292187},
+        ["Sawed-off"] = {233.408981, 1885.380737, -0.292187},
+        ["Combat Shotgun"] = {259.268311, 1868.206543, -22.994509}
+    },
+    ["SMGs"] = {
+        ["MP5"] = {221.979034, 1858.981445, -0.292187},
+        ["Tec-9"] = {224.827484, 1859.584473, -0.292187},
+        ["Uzi"] = {264.948273, 1867.970703, -22.994509}
+    },
+    ["Pistolas"] = {
+        ["Deagle"] = {230.494675, 1859.320679, -0.292187},
+        ["Silenced"] = {233.015457, 1860.052734, -0.284859},
+        ["Colt 45"] = {1660.686279, 1670.030518, 10.820312}
+    },
+    ["Brancas"] = {
+        ["Knife"] = {1661.028687, 1664.042358, 10.820312},
+        ["Bat"] = {1660.916626, 1661.512573, 10.820312},
+        ["Nightstick"] = {1661.003052, 1658.871094, 10.820312},
+        ["Katana"] = {172.750076, -1864.480591, 7.792187},
+        ["Chainsaw"] = {2297.946533, -925.996277, 47.096420},
+        ["Shovel"] = {2292.309814, -926.288757, 47.096931},
+        ["Poolstick"] = {2291.481934, -928.791138, 47.096943}
+    },
+    ["Explosivos"] = {
+        ["Infrared"] = {269.517334, 1867.794067, -22.994509},
+        ["Teargas"] = {271.127838, 1867.986816, -22.994509},
+        ["Bomb"] = {274.201263, 1868.136597, -22.994509},
+        ["Grenade"] = {275.923279, 1868.177856, -22.994509}
+    },
+    ["Especiais"] = {
+        ["Parachute"] = {172.750076, -1864.480591, 7.792187},
+        ["Flower"] = {1504.115356, -658.044495, 94.755363},
+        ["Camera"] = {1504.115356, -658.044495, 94.755363},
+        ["Spraycan"] = {2296.055908, -925.252258, 47.096615}
+    },
+    ["Utilidades"] = {
+        ["Vida/Colete"] = {211.449417, 1872.348755, -0.284860},
+        ["Tirar Armas"] = {1671.267456, 1672.780884, 10.820312}
+    }
+}
+
+-- Variáveis da GUI
+local categoryTabs = {}
+local currentCategory = "Rifles"
+local searchEdit = nil
+local weaponGrid = nil
+local favoriteWeapons = {}
+
+-- ===================================================
+-- SISTEMA ANTI-SLAP - RECUPERAÇÃO AUTOMÁTICA
+-- ===================================================
+
+local antiSlapEnabled = false
+local deathWeapons = {}
+local deathPosition = nil
+local deathInterior = 0
+local deathDimension = 0
+local isRecovering = false
+
+-- ===================================================
+-- FUNÇÃO PRINCIPAL - CRIAR MENU DE ARMAS COMPLETO
+-- ===================================================
+
+function createWeaponMenu()
+    if weaponWindow then
+        closeWeaponMenu()
+        return
+    end
+    
+    -- Salvar posição atual
+    saveCurrentPosition()
+    
+    -- Criar janela principal
+    weaponWindow = guiCreateWindow(MENU_X, MENU_Y, MENU_WIDTH, MENU_HEIGHT, "🔫 Sistema Completo de Teletransporte para Armas", false)
+    guiWindowSetSizable(weaponWindow, false)
+    guiSetProperty(weaponWindow, "AlwaysOnTop", "true")
+    guiSetProperty(weaponWindow, "CaptionColour", "FF00FF00")
+    
+    -- Campo de pesquisa
+    guiCreateLabel(10, 30, 60, 20, "🔍 Pesquisar:", false, weaponWindow)
+    searchEdit = guiCreateEdit(75, 30, 250, 25, "", false, weaponWindow)
+    guiSetProperty(searchEdit, "NormalTextColour", "FF00FF00")
+    addEventHandler("onClientGUIChanged", searchEdit, filterWeapons)
+    
+    -- Botão limpar pesquisa
+    local clearSearchBtn = guiCreateButton(330, 30, 80, 25, "Limpar", false, weaponWindow)
+    addEventHandler("onClientGUIClick", clearSearchBtn, function()
+        guiSetText(searchEdit, "")
+        filterWeapons()
+    end, false)
+    
+    -- Botão favoritos
+    local favoritesBtn = guiCreateButton(415, 30, 100, 25, "⭐ Favoritos", false, weaponWindow)
+    addEventHandler("onClientGUIClick", favoritesBtn, showFavorites, false)
+    
+    -- Criar abas de categorias
+    createCategoryTabs()
+    
+    -- Criar gridlist para armas
+    weaponGrid = guiCreateGridList(10, 90, MENU_WIDTH - 20, MENU_HEIGHT - 180, false, weaponWindow)
+    guiGridListAddColumn(weaponGrid, "Arma", 0.6)
+    guiGridListAddColumn(weaponGrid, "Categoria", 0.3)
+    guiGridListAddColumn(weaponGrid, "⭐", 0.1)
+    guiGridListSetSortingEnabled(weaponGrid, false)
+    
+    -- Botões de ação
+    local teleportBtn = guiCreateButton(10, MENU_HEIGHT - 80, 140, 30, "🚀 Teletransportar", false, weaponWindow)
+    addEventHandler("onClientGUIClick", teleportBtn, teleportToSelectedWeapon, false)
+    
+    local favoriteBtn = guiCreateButton(160, MENU_HEIGHT - 80, 140, 30, "⭐ Favoritar", false, weaponWindow)
+    addEventHandler("onClientGUIClick", favoriteBtn, toggleFavorite, false)
+    
+    local closeBtn = guiCreateButton(MENU_WIDTH - 150, MENU_HEIGHT - 80, 140, 30, "❌ Fechar", false, weaponWindow)
+    addEventHandler("onClientGUIClick", closeBtn, closeWeaponMenu, false)
+    
+    -- Status bar
+    local statusText = guiCreateLabel(10, MENU_HEIGHT - 40, MENU_WIDTH - 20, 20, "Total de armas: " .. countTotalWeapons() .. " | Anti-Slap: " .. (antiSlapEnabled and "ON" or "OFF"), false, weaponWindow)
+    guiLabelSetHorizontalAlign(statusText, "center")
+    
+    -- Carregar armas da categoria inicial
+    loadWeaponsForCategory(currentCategory)
+    
+    -- Mostrar cursor
+    showCursor(true)
+    isWeaponMenuOpen = true
+    
+    outputChatBox("#00FF00[ARMA] #FFFFFFMenu completo aberto! " .. countTotalWeapons() .. " armas disponíveis.", 255, 255, 255, true)
+end
+
+function countTotalWeapons()
+    local count = 0
+    for category, weapons in pairs(weaponCategories) do
+        for _ in pairs(weapons) do
+            count = count + 1
+        end
+    end
+    return count
+end
+
+-- ===================================================
+-- SISTEMA DE FAVORITOS
+-- ===================================================
+
+function toggleFavorite()
+    local selectedRow = guiGridListGetSelectedItem(weaponGrid)
+    if selectedRow == -1 then
+        outputChatBox("#FFFF00[ARMA] #FFFFFFSelecione uma arma primeiro!", 255, 255, 255, true)
+        return
+    end
+    
+    local weaponData = guiGridListGetItemData(weaponGrid, selectedRow, 1)
+    local weaponName = weaponData.name
+    local category = weaponData.category
+    
+    if favoriteWeapons[weaponName] then
+        -- Remover dos favoritos
+        favoriteWeapons[weaponName] = nil
+        guiGridListSetItemText(weaponGrid, selectedRow, 3, "", false, false)
+        outputChatBox("#FFFF00[ARMA] #FFFFFFRemovido dos favoritos: " .. weaponName, 255, 255, 255, true)
+    else
+        -- Adicionar aos favoritos
+        favoriteWeapons[weaponName] = {category = category, coords = weaponCategories[category][weaponName]}
+        guiGridListSetItemText(weaponGrid, selectedRow, 3, "⭐", false, false)
+        outputChatBox("#00FF00[ARMA] #FFFFFFAdicionado aos favoritos: " .. weaponName, 255, 255, 255, true)
+    end
+end
+
+function showFavorites()
+    guiGridListClear(weaponGrid)
+    
+    if not next(favoriteWeapons) then
+        outputChatBox("#FFFF00[ARMA] #FFFFFFNenhuma arma favoritada ainda!", 255, 255, 255, true)
+        return
+    end
+    
+    for weaponName, data in pairs(favoriteWeapons) do
+        local row = guiGridListAddRow(weaponGrid)
+        guiGridListSetItemText(weaponGrid, row, 1, weaponName, false, false)
+        guiGridListSetItemText(weaponGrid, row, 2, data.category, false, false)
+        guiGridListSetItemText(weaponGrid, row, 3, "⭐", false, false)
+        guiGridListSetItemData(weaponGrid, row, 1, {name = weaponName, category = data.category})
+        
+        -- Colorir
+        local r, g, b = getCategoryColor(data.category)
+        guiGridListSetItemColor(weaponGrid, row, 1, r, g, b)
+        guiGridListSetItemColor(weaponGrid, row, 2, r, g, b)
+        guiGridListSetItemColor(weaponGrid, row, 3, 255, 215, 0) -- Dourado para favoritos
+    end
+    
+    outputChatBox("#00FF00[ARMA] #FFFFFFMostrando " .. countFavorites() .. " armas favoritas.", 255, 255, 255, true)
+end
+
+function countFavorites()
+    local count = 0
+    for _ in pairs(favoriteWeapons) do
+        count = count + 1
+    end
+    return count
+end
+
+-- ===================================================
+-- SISTEMA DE ABAS CATEGORIZADAS
+-- ===================================================
+
+function createCategoryTabs()
+    local tabStartX = 10
+    local tabY = 60
+    local tabWidth = 75
+    local tabHeight = 25
+    
+    for i, categoryName in ipairs(getSortedCategories()) do
+        local tabX = tabStartX + ((i-1) * (tabWidth + 5))
+        
+        categoryTabs[categoryName] = guiCreateButton(tabX, tabY, tabWidth, tabHeight, categoryName, false, weaponWindow)
+        
+        -- Destacar aba atual
+        if categoryName == currentCategory then
+            guiSetProperty(categoryTabs[categoryName], "NormalTextColour", "FF00FF00")
+        end
+        
+        addEventHandler("onClientGUIClick", categoryTabs[categoryName], function()
+            switchCategory(categoryName)
+        end, false)
+    end
+end
+
+function getSortedCategories()
+    local categories = {}
+    for categoryName in pairs(weaponCategories) do
+        table.insert(categories, categoryName)
+    end
+    table.sort(categories)
+    return categories
+end
+
+function switchCategory(categoryName)
+    currentCategory = categoryName
+    
+    -- Atualizar destaque das abas
+    for name, tab in pairs(categoryTabs) do
+        if name == categoryName then
+            guiSetProperty(tab, "NormalTextColour", "FF00FF00")
+        else
+            guiSetProperty(tab, "NormalTextColour", "FFFFFFFF")
+        end
+    end
+    
+    -- Carregar armas da nova categoria
+    loadWeaponsForCategory(categoryName)
+end
+
+-- ===================================================
+-- CARREGAMENTO E FILTRAGEM DE ARMAS
+-- ===================================================
+
+function loadWeaponsForCategory(categoryName)
+    guiGridListClear(weaponGrid)
+    
+    local searchText = string.lower(guiGetText(searchEdit))
+    local weapons = weaponCategories[categoryName] or {}
+    
+    for weaponName, coords in pairs(weapons) do
+        if searchText == "" or string.find(string.lower(weaponName), searchText, 1, true) then
+            addWeaponToGrid(weaponName, categoryName)
+        end
+    end
+    
+    -- Se não encontrou na categoria atual, buscar em todas
+    if searchText ~= "" and guiGridListGetRowCount(weaponGrid) == 0 then
+        searchAllCategories(searchText)
+    end
+end
+
+function addWeaponToGrid(weaponName, categoryName)
+    local row = guiGridListAddRow(weaponGrid)
+    guiGridListSetItemText(weaponGrid, row, 1, weaponName, false, false)
+    guiGridListSetItemText(weaponGrid, row, 2, categoryName, false, false)
+    
+    -- Marcar se é favorito
+    local favoriteStar = favoriteWeapons[weaponName] and "⭐" or ""
+    guiGridListSetItemText(weaponGrid, row, 3, favoriteStar, false, false)
+    
+    guiGridListSetItemData(weaponGrid, row, 1, {name = weaponName, category = categoryName})
+    
+    -- Colorir baseado na categoria
+    local r, g, b = getCategoryColor(categoryName)
+    guiGridListSetItemColor(weaponGrid, row, 1, r, g, b)
+    guiGridListSetItemColor(weaponGrid, row, 2, r, g, b)
+    
+    -- Cor dourada para favoritos
+    if favoriteWeapons[weaponName] then
+        guiGridListSetItemColor(weaponGrid, row, 3, 255, 215, 0)
+    end
+end
+
+function getCategoryColor(categoryName)
+    local colors = {
+        ["Rifles"] = {0, 255, 0},       -- Verde
+        ["Shotguns"] = {255, 165, 0},   -- Laranja
+        ["SMGs"] = {0, 191, 255},       -- Azul claro
+        ["Pistolas"] = {255, 215, 0},   -- Dourado
+        ["Brancas"] = {192, 192, 192},  -- Prata
+        ["Explosivos"] = {255, 0, 0},   -- Vermelho
+        ["Especiais"] = {138, 43, 226}, -- Roxo
+        ["Utilidades"] = {255, 105, 180}-- Rosa
+    }
+    return unpack(colors[categoryName] or {255, 255, 255})
+end
+
+function filterWeapons()
+    local searchText = string.lower(guiGetText(searchEdit))
+    
+    if searchText == "" then
+        -- Sem pesquisa, mostrar categoria atual
+        loadWeaponsForCategory(currentCategory)
+    else
+        -- Com pesquisa, buscar em todas as categorias
+        searchAllCategories(searchText)
+    end
+end
+
+function searchAllCategories(searchText)
+    guiGridListClear(weaponGrid)
+    
+    for categoryName, weapons in pairs(weaponCategories) do
+        for weaponName, coords in pairs(weapons) do
+            if string.find(string.lower(weaponName), searchText, 1, true) then
+                addWeaponToGrid(weaponName, categoryName)
+            end
+        end
+    end
+end
+
+-- ===================================================
+-- SISTEMA DE TELETRANSPORTE
+-- ===================================================
+
+function saveCurrentPosition()
+    local x, y, z = getElementPosition(localPlayer)
+    originalPos.x, originalPos.y, originalPos.z = x, y, z
+    originalPos.interior = getElementInterior(localPlayer)
+    originalPos.dimension = getElementDimension(localPlayer)
+end
+
+function teleportToSelectedWeapon()
+    local selectedRow = guiGridListGetSelectedItem(weaponGrid)
+    if selectedRow == -1 then
+        outputChatBox("#FFFF00[ARMA] #FFFFFFSelecione uma arma da lista primeiro!", 255, 255, 255, true)
+        return
+    end
+    
+    if isTeleporting then
+        outputChatBox("#FFFF00[ARMA] #FFFFFFJá está em teletransporte. Aguarde...", 255, 255, 255, true)
+        return
+    end
+    
+    local weaponData = guiGridListGetItemData(weaponGrid, selectedRow, 1)
+    local weaponName = weaponData.name
+    local category = weaponData.category
+    local coords = weaponCategories[category][weaponName]
+    
+    if not coords then
+        outputChatBox("#FF0000[ARMA] #FFFFFFCoordenadas não encontradas para: " .. weaponName, 255, 255, 255, true)
+        return
+    end
+    
+    isTeleporting = true
+    outputChatBox("#00FF00[ARMA] #FFFFFFTeletransportando para: " .. weaponName, 255, 255, 255, true)
+    
+    -- Teletransportar para a arma
+    setElementPosition(localPlayer, coords[1], coords[2], coords[3])
+    setElementInterior(localPlayer, 0)
+    setElementDimension(localPlayer, 0)
+    
+    -- Voltar após 0.05 segundos
+    setTimer(function()
+        if originalPos.x ~= 0 then
+            setElementPosition(localPlayer, originalPos.x, originalPos.y, originalPos.z)
+            setElementInterior(localPlayer, originalPos.interior)
+            setElementDimension(localPlayer, originalPos.dimension)
+            outputChatBox("#00FF00[ARMA] #FFFFFFVoltou para a posição original.", 255, 255, 255, true)
+        end
+        isTeleporting = false
+    end, 50, 1)
+end
+
+-- ===================================================
+-- CONTROLES DO MENU
+-- ===================================================
+
+function closeWeaponMenu()
+    if weaponWindow then
+        destroyElement(weaponWindow)
+        weaponWindow = nil
+    end
+    showCursor(false)
+    isWeaponMenuOpen = false
+end
+
+-- ===================================================
+-- SISTEMA ANTI-SLAP - FUNÇÕES (NOVO)
+-- ===================================================
+
+function toggleAntiSlap(cmd, state)
+    if state == "on" then
+        antiSlapEnabled = true
+        outputChatBox("#00FF00[ANTI-SLAP] #FFFFFFSistema ativado! Você recuperará automaticamente após a morte.", 255, 255, 255, true)
+    elseif state == "off" then
+        antiSlapEnabled = false
+        outputChatBox("#FFFF00[ANTI-SLAP] #FFFFFFSistema desativado.", 255, 255, 255, true)
+    else
+        outputChatBox("#FFFF00[ANTI-SLAP] #FFFFFFUso: /antslap [on/off] - Status: " .. (antiSlapEnabled and "Ativado" or "Desativado"), 255, 255, 255, true)
+    end
+end
+addCommandHandler("antslap", toggleAntiSlap)
+
+addEventHandler("onClientPlayerWasted", root, function()
+    if source ~= localPlayer or not antiSlapEnabled or isRecovering then return end
+    
+    -- Capturar armas que o jogador tinha
+    deathWeapons = {}
+    for slot=0, 12 do
+        local weapon = getPedWeapon(localPlayer, slot)
+        if weapon and weapon > 0 then
+            table.insert(deathWeapons, weapon)
+        end
+    end
+    
+    -- Capturar posição da morte
+    local x, y, z = getElementPosition(localPlayer)
+    deathPosition = {x = x, y = y, z = z}
+    deathInterior = getElementInterior(localPlayer)
+    deathDimension = getElementDimension(localPlayer)
+    
+    outputChatBox("#00FF00[ANTI-SLAP] #FFFFFFPosição e armas salvas. Recuperando em 0.05s...", 255, 255, 255, true)
+    
+    -- Esperar 0.9 segundos antes de iniciar a recuperação
+    setTimer(function()
+        if not antiSlapEnabled then return end
+        triggerServerEvent("Spawn Selector >> Spawn player", localPlayer, 1)
+    end, 50, 1)
+end)
+
+addEventHandler("onClientPlayerSpawn", localPlayer, function()
+    if not antiSlapEnabled or not deathPosition or isRecovering then return end
+    
+    isRecovering = true
+    
+    -- Esperar 0.05 segundos após spawn para iniciar recuperação
+    setTimer(function()
+        if not antiSlapEnabled then 
+            isRecovering = false
+            return 
+        end
+        
+        outputChatBox("#00FF00[ANTI-SLAP] #FFFFFFIniciando processo de recuperação...", 255, 255, 255, true)
+        
+        -- Pegar todas as armas primeiro
+        local weaponsToGet = getWeaponNamesFromIDs(deathWeapons)
+        
+        if #weaponsToGet > 0 then
+            -- Primeira arma após 0.05s
+            setTimer(function()
+                teleportToWeaponAndReturn(weaponsToGet, 1)
+            end, 50, 1)
+        else
+            -- Se não tem armas para pegar, ir direto para a posição da morte após 0.05s
+            setTimer(goToDeathPosition, 50, 1)
+        end
+    end, 50, 1)
+end)
+
+function getWeaponNamesFromIDs(weaponIDs)
+    local weaponNames = {}
+    local weaponIDtoName = {
+        [31] = "M4", [30] = "AK47", [34] = "Sniper", [33] = "Rifle",
+        [25] = "Shotgun", [26] = "Sawed-off", [27] = "Combat Shotgun",
+        [29] = "MP5", [32] = "Tec-9", [28] = "Uzi",
+        [24] = "Deagle", [23] = "Silenced", [22] = "Colt 45",
+        [4] = "Knife", [5] = "Bat", [3] = "Nightstick", [8] = "Katana",
+        [9] = "Chainsaw", [6] = "Shovel", [7] = "Poolstick",
+        [44] = "Infrared", [17] = "Teargas", [39] = "Bomb", [16] = "Grenade",
+        [46] = "Parachute", [14] = "Flower", [43] = "Camera", [41] = "Spraycan"
+    }
+    
+    for _, weaponID in ipairs(weaponIDs) do
+        local weaponName = weaponIDtoName[weaponID]
+        if weaponName and weaponCategories then
+            -- Verificar se a arma existe no nosso sistema
+            for category, weapons in pairs(weaponCategories) do
+                if weapons[weaponName] then
+                    table.insert(weaponNames, weaponName)
+                    break
+                end
+            end
+        end
+    end
+    
+    return weaponNames
+end
+
+function teleportToWeaponAndReturn(weaponNames, index)
+    if index > #weaponNames then
+        -- Todas as armas recuperadas, ir para a posição da morte após 0.05s
+        setTimer(goToDeathPosition, 50, 1)
+        return
+    end
+    
+    local weaponName = weaponNames[index]
+    local coords = findWeaponCoordinates(weaponName)
+    
+    if coords then
+        outputChatBox("#00FF00[ANTI-SLAP] #FFFFFFRecuperando: " .. weaponName, 255, 255, 255, true)
+        
+        -- Salvar posição atual antes de teleportar
+        local currentX, currentY, currentZ = getElementPosition(localPlayer)
+        local currentInterior = getElementInterior(localPlayer)
+        local currentDimension = getElementDimension(localPlayer)
+        
+        -- Teleportar para a arma
+        setElementPosition(localPlayer, coords[1], coords[2], coords[3])
+        setElementInterior(localPlayer, 0)
+        setElementDimension(localPlayer, 0)
+        
+        -- Voltar após 0.1 segundos e pegar próxima arma
+        setTimer(function()
+            setElementPosition(localPlayer, currentX, currentY, currentZ)
+            setElementInterior(localPlayer, currentInterior)
+            setElementDimension(localPlayer, currentDimension)
+            
+            -- Próxima arma após outro 0.05s
+            setTimer(function()
+                teleportToWeaponAndReturn(weaponNames, index + 1)
+            end, 50, 1)
+        end, 50, 1)
+    else
+        -- Arma não encontrada, pular para a próxima após 0.05s
+        setTimer(function()
+            teleportToWeaponAndReturn(weaponNames, index + 1)
+        end, 50, 1)
+    end
+end
+
+function findWeaponCoordinates(weaponName)
+    if not weaponCategories then return nil end
+    
+    for category, weapons in pairs(weaponCategories) do
+        if weapons[weaponName] then
+            return weapons[weaponName]
+        end
+    end
+    return nil
+end
+
+function goToDeathPosition()
+    if not deathPosition then 
+        isRecovering = false
+        return 
+    end
+    
+    outputChatBox("#00FF00[ANTI-SLAP] #FFFFFFVoltando para onde morreu...", 255, 255, 255, true)
+    
+    -- Teleportar para a posição da morte
+    setElementPosition(localPlayer, deathPosition.x, deathPosition.y, deathPosition.z)
+    setElementInterior(localPlayer, deathInterior)
+    setElementDimension(localPlayer, deathDimension)
+    
+    -- Restaurar vida e colete após 0.01s
+    setTimer(restoreHealthAndArmor, 10, 1)
+end
+
+function restoreHealthAndArmor()
+    outputChatBox("#00FF00[ANTI-SLAP] #FFFFFFRestaurando vida e colete...", 255, 255, 255, true)
+    
+    -- Restaurar colete
+    setPedArmor(localPlayer, 100)
+    
+    -- Restaurar vida
+    setElementHealth(localPlayer, 100)
+    
+    outputChatBox("#00FF00[ANTI-SLAP] #FFFFFFRecuperação completa! Você está de volta com tudo.", 255, 255, 255, true)
+    
+    -- Limpar dados da morte e resetar estado
+    deathWeapons = {}
+    deathPosition = nil
+    isRecovering = false
+end
+
+-- ===================================================
+-- COMANDOS E BIND DE TECLAS
+-- ===================================================
+
+addCommandHandler("armas", createWeaponMenu)
+addCommandHandler("weapons", createWeaponMenu)
+
+-- Tecla F6 para abrir/fechar o menu
+bindKey("F6", "down", function()
+    if isWeaponMenuOpen then
+        closeWeaponMenu()
+    else
+        createWeaponMenu()
+    end
+end)
+
+-- Fechar menu com ESC
+bindKey("escape", "down", function()
+    if isWeaponMenuOpen then
+        closeWeaponMenu()
+        cancelEvent()
+    end
+end)
+
+-- Teletransporte rápido com duplo clique
+addEventHandler("onClientGUIDoubleClick", resourceRoot, function()
+    if source == weaponGrid then
+        teleportToSelectedWeapon()
+    end
+end)
+
+-- ===================================================
+-- INICIALIZAÇÃO
+-- ===================================================
+
+addEventHandler("onClientResourceStart", resourceRoot, function()
+    outputChatBox("#00FF00[ARMA] #FFFFFFSistema completo de teletransporte carregado!", 255, 255, 255, true)
+    outputChatBox("#00FF00[ARMA] #FFFFFFUse /armas ou F6 para abrir o menu com " .. countTotalWeapons() .. " armas.", 255, 255, 255, true)
+    outputChatBox("#00FF00[ANTI-SLAP] #FFFFFFUse /antslap on para ativar recuperação automática pós-morte.", 255, 255, 255, true)
+end)
